@@ -127,13 +127,39 @@ class JarvisMemory:
             ).fetchone()
             if exact:
                 return f"{exact['key']}: {exact['value']}"
-            matches = conn.execute(
-                "SELECT key, value FROM facts WHERE key LIKE ? OR LOWER(value) LIKE ? ORDER BY updated_at DESC LIMIT 8",
-                (f"%{q}%", f"%{q}%"),
+            all_rows = conn.execute(
+                "SELECT key, value, updated_at FROM facts ORDER BY updated_at DESC"
             ).fetchall()
-        if not matches:
+
+        tokens = [t for t in q.replace("_", " ").split() if len(t) >= 2]
+        scored: list[tuple[int, str, str]] = []
+        for r in all_rows:
+            k_low = r["key"].lower()
+            v_low = r["value"].lower()
+            k_words = set(k_low.replace("_", " ").split())
+            v_words = set(v_low.replace("_", " ").split())
+            score = 0
+            if q in k_low:
+                score += 6
+            if q in v_low:
+                score += 4
+            for tok in tokens:
+                if tok in k_words:
+                    score += 4
+                elif tok in k_low:
+                    score += 2
+                if tok in v_words:
+                    score += 2
+                elif tok in v_low:
+                    score += 1
+            if score > 0:
+                scored.append((score, r["key"], r["value"]))
+
+        scored.sort(key=lambda item: item[0], reverse=True)
+        if not scored:
             return f"No memory found matching '{query}'."
-        return "Matching memories: " + "; ".join(f"{r['key']} = {r['value']}" for r in matches)
+        top = scored[:8]
+        return "Matching memories: " + "; ".join(f"{k} = {v}" for _, k, v in top)
 
     def forget_fact(self, key: str) -> str:
         norm_key = key.strip().lower()
@@ -278,9 +304,13 @@ class JarvisMemory:
                 "SELECT message, due_at FROM reminders WHERE done = 0 ORDER BY due_at ASC LIMIT 5"
             ).fetchall()
         if facts:
-            sections.append(
-                "Long-term user memory: " + "; ".join(f"{r['key']}={r['value']}" for r in facts)
-            )
+            pref_keys = {"pref_language", "pref_depth", "response_style"}
+            prefs = [f"{r['key']}={r['value']}" for r in facts if r["key"].lower() in pref_keys]
+            general = [f"{r['key']}={r['value']}" for r in facts if r["key"].lower() not in pref_keys]
+            if prefs:
+                sections.append("User preferences: " + "; ".join(prefs))
+            if general:
+                sections.append("Long-term user memory: " + "; ".join(general))
         if reminders:
             sections.append(
                 "Pending reminders: "

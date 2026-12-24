@@ -139,7 +139,9 @@ def open_website(url_or_name: str, browser: str = "") -> str:
         except Exception as e:
             return f"Could not open {url} in {browser}: {e}"
 
-    webbrowser.open(url)
+    opened = webbrowser.open(url)
+    if not opened:
+        return f"Could not open {url} in the default browser."
     return f"Opened {url} in the browser."
 
 
