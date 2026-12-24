@@ -431,10 +431,10 @@ class GeminiGroundedSearchProvider:
         self._client_factory = client_factory
 
     def search(self, query: str, limit: int = 5) -> list[SearchResult]:
-        import os
         from google import genai as _genai
+        from secrets_store import get_gemini_api_key
 
-        api_key = os.environ.get("GEMINI_API_KEY")
+        api_key = get_gemini_api_key()
         if not api_key:
             raise ConnectionError("GEMINI_API_KEY is not configured for grounded search.")
         client = self._client_factory(api_key) if self._client_factory else _genai.Client(api_key=api_key)
@@ -496,9 +496,9 @@ class TavilySearchProvider:
         self._explicit_key = api_key
 
     def _get_key(self) -> Optional[str]:
-        import os
+        from secrets_store import get_secret_or_env
 
-        return self._explicit_key or os.environ.get("TAVILY_API_KEY")
+        return self._explicit_key or get_secret_or_env("tavily_api_key", "TAVILY_API_KEY")
 
     def is_configured(self) -> bool:
         return bool(self._get_key())

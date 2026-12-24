@@ -118,6 +118,15 @@ class JarvisMemory:
         return f"Remembered: {norm_key} = {clean_val}"
 
     def recall_fact(self, query: str) -> str:
+        import re
+
+        stopwords = {
+            "a", "an", "the", "in", "on", "at", "to", "of", "is", "am", "are", "was",
+            "were", "be", "do", "does", "did", "for", "my", "me", "i", "we", "you",
+            "what", "which", "where", "when", "who", "how", "about", "that", "this",
+            "ka", "ki", "ke", "ko", "se", "mein", "par", "hai", "ho", "mera", "meri",
+            "mere", "kya", "bata", "batao",
+        }
         q = query.strip().lower()
         if not q:
             return self.list_memories()
@@ -131,26 +140,29 @@ class JarvisMemory:
                 "SELECT key, value, updated_at FROM facts ORDER BY updated_at DESC"
             ).fetchall()
 
-        tokens = [t for t in q.replace("_", " ").split() if len(t) >= 2]
+        norm_q = " ".join(re.sub(r"[^a-z0-9_]+", " ", q).replace("_", " ").split())
+        raw_tokens = [t for t in norm_q.split() if len(t) >= 2]
+        filtered = [t for t in raw_tokens if t not in stopwords]
+        tokens = filtered if filtered else raw_tokens
         scored: list[tuple[int, str, str]] = []
         for r in all_rows:
             k_low = r["key"].lower()
             v_low = r["value"].lower()
-            k_words = set(k_low.replace("_", " ").split())
-            v_words = set(v_low.replace("_", " ").split())
+            k_words = set(re.sub(r"[^a-z0-9]+", " ", k_low.replace("_", " ")).split())
+            v_words = set(re.sub(r"[^a-z0-9]+", " ", v_low.replace("_", " ")).split())
             score = 0
-            if q in k_low:
+            if len(q) >= 3 and q in k_low:
                 score += 6
-            if q in v_low:
+            if len(q) >= 3 and q in v_low:
                 score += 4
             for tok in tokens:
                 if tok in k_words:
                     score += 4
-                elif tok in k_low:
+                elif len(tok) >= 4 and tok in k_low:
                     score += 2
                 if tok in v_words:
                     score += 2
-                elif tok in v_low:
+                elif len(tok) >= 4 and tok in v_low:
                     score += 1
             if score > 0:
                 scored.append((score, r["key"], r["value"]))
@@ -296,21 +308,24 @@ class JarvisMemory:
 
     def build_context_summary(self) -> str:
         sections = []
+        pref_keys = ("pref_language", "pref_depth", "response_style")
+        placeholders = ",".join("?" for _ in pref_keys)
         with self._lock, self._connect() as conn:
-            facts = conn.execute(
-                "SELECT key, value FROM facts ORDER BY updated_at DESC LIMIT 15"
+            prefs = conn.execute(
+                f"SELECT key, value FROM facts WHERE LOWER(key) IN ({placeholders}) ORDER BY updated_at DESC",
+                pref_keys,
+            ).fetchall()
+            general = conn.execute(
+                f"SELECT key, value FROM facts WHERE LOWER(key) NOT IN ({placeholders}) ORDER BY updated_at DESC LIMIT 15",
+                pref_keys,
             ).fetchall()
             reminders = conn.execute(
                 "SELECT message, due_at FROM reminders WHERE done = 0 ORDER BY due_at ASC LIMIT 5"
             ).fetchall()
-        if facts:
-            pref_keys = {"pref_language", "pref_depth", "response_style"}
-            prefs = [f"{r['key']}={r['value']}" for r in facts if r["key"].lower() in pref_keys]
-            general = [f"{r['key']}={r['value']}" for r in facts if r["key"].lower() not in pref_keys]
-            if prefs:
-                sections.append("User preferences: " + "; ".join(prefs))
-            if general:
-                sections.append("Long-term user memory: " + "; ".join(general))
+        if prefs:
+            sections.append("User preferences: " + "; ".join(f"{r['key']}={r['value']}" for r in prefs))
+        if general:
+            sections.append("Long-term user memory: " + "; ".join(f"{r['key']}={r['value']}" for r in general))
         if reminders:
             sections.append(
                 "Pending reminders: "

@@ -285,7 +285,8 @@ class ScheduledJobService:
                     if not self.on_due:
                         continue
                     try:
-                        if asyncio.iscoroutinefunction(self.on_due):
+                        import inspect
+                        if inspect.iscoroutinefunction(self.on_due):
                             await self.on_due(job)
                         else:
                             # Run synchronous notifications (e.g. winsound.Beep) off the event loop thread

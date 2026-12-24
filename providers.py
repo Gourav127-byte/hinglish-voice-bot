@@ -197,7 +197,9 @@ class GroqProvider(BaseBrainProvider):
         self.timeout = timeout
 
     def _key(self) -> Optional[str]:
-        return self._api_key or os.environ.get("GROQ_API_KEY")
+        from secrets_store import get_secret_or_env
+
+        return self._api_key or get_secret_or_env("groq_api_key", "GROQ_API_KEY")
 
     def is_available(self) -> bool:
         return bool(self._key())

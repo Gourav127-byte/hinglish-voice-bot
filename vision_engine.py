@@ -22,6 +22,7 @@ from google import genai
 from google.genai import types
 
 from screen_vision import CaptureResult, capture_screen
+from secrets_store import get_gemini_api_key
 
 VISION_MODEL = "gemini-3.5-flash-lite"
 FALLBACK_VISION_MODEL = "gemini-3.8-flash"
@@ -95,7 +96,7 @@ class VisionEngine:
         http_code: Optional[int] = None
         status_lbl = "ok"
         try:
-            api_key = os.environ.get("GEMINI_API_KEY")
+            api_key = get_gemini_api_key()
             if not api_key:
                 status_lbl = "no_key"
                 return "Vision unavailable: GEMINI_API_KEY is not configured."

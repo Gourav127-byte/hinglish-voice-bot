@@ -102,7 +102,7 @@ def execute_any_tool(
     auth_id: str | None = None,
     cancel_event: threading.Event | None = None,
 ) -> str:
-    """Single execution boundary for all 19 tools with Loop Guard & Safety Gate."""
+    """Single execution boundary for all registered tools with Loop Guard & Safety Gate."""
     safe_args = dict(args or {})
     guard = loop_guard if loop_guard is not None else default_loop_guard
     store = auth_store if auth_store is not None else default_auth_store
@@ -292,6 +292,8 @@ def build_system_instruction(
 
 def build_tool_response_payload(result: str) -> dict[str, object]:
     """Attach structured verification status to tool responses without altering raw text."""
+    import re
+
     txt = str(result or "")
     low = txt.strip().lower()
     if low.startswith("blocked for safety"):
@@ -300,17 +302,34 @@ def build_tool_response_payload(result: str) -> dict[str, object]:
     elif low.startswith(("confirmation required", "screen capture cancelled: confirmation required")):
         status = "needs_confirmation"
         ok = False
-    elif low.startswith((
-        "error running",
-        "invalid arguments",
-        "unknown tool",
-        "could not ",
-        "vision api error",
-        "vision unavailable",
-        "loop guard stopped",
-        "cannot safely close",
-        "unsupported ",
-    )):
+    elif (
+        low.startswith((
+            "error running",
+            "invalid arguments",
+            "unknown tool",
+            "could not ",
+            "vision api error",
+            "vision unavailable",
+            "loop guard stopped",
+            "cannot safely close",
+            "unsupported ",
+            "both key and value are required",
+            "note text was empty",
+            "reminder message cannot be empty",
+            "minutes must be between",
+            "no memory found",
+            "empty search query",
+            "empty youtube query",
+            "unknown website",
+            "projects directory not found",
+            "screen analysis cancelled",
+            "a screen analysis is already running",
+            "screen captured, but gemini returned an empty",
+        ))
+        or "is not in the safe allowlist" in low
+        or bool(re.match(r"^job '.+' not found\.?$", low))
+        or bool(re.match(r"^project '.+' not found\b", low))
+    ):
         status = "error"
         ok = False
     else:
@@ -512,19 +531,29 @@ async def run_voice_bot(args):
         hud.start()
         hud.set_state(initial_state.value.lower())
 
+    def _schedule_session_alert(alert_text: str, label: str):
+        sess = active_session_ref.get("session")
+        if sess is None or stop_event.is_set():
+            return
+
+        async def _send_alert():
+            try:
+                await sess.send_realtime_input(text=alert_text)
+            except Exception as exc:
+                print(f"\n[{label} SEND SKIPPED] {exc}", flush=True)
+
+        loop.call_soon_threadsafe(asyncio.create_task, _send_alert())
+
     # Persistent reminder service runs continuously across STANDBY and ACTIVE states
     def _on_reminder_due(msg: str):
         print(f"\n[REMINDER] {msg}", flush=True)
         play_chime(1040, 180)
         if hud:
             hud.set_transcript(f"Reminder: {msg}")
-        sess = active_session_ref.get("session")
-        if sess is not None and not stop_event.is_set():
-            asyncio.create_task(
-                sess.send_realtime_input(
-                    text=f"System alert: remind the user right now in brief Hinglish that their reminder is due: {msg}"
-                )
-            )
+        _schedule_session_alert(
+            f"System alert: remind the user right now in brief Hinglish that their reminder is due: {msg}",
+            "REMINDER",
+        )
 
     reminder_svc = ReminderService(default_memory, poll_interval=2.0, on_due=_on_reminder_due)
     reminder_svc.start()
@@ -534,14 +563,10 @@ async def run_voice_bot(args):
         play_chime(1120, 160)
         if hud:
             hud.set_transcript(f"Job: {job.title}")
-        sess = active_session_ref.get("session")
-        if sess is not None and not stop_event.is_set():
-            loop.call_soon_threadsafe(
-                asyncio.create_task,
-                sess.send_realtime_input(
-                    text=f"System scheduled job '{job.title}' is due right now. Tell the user briefly in Hinglish: {job.brief}"
-                ),
-            )
+        _schedule_session_alert(
+            f"System scheduled job '{job.title}' is due right now. Tell the user briefly in Hinglish: {job.brief}",
+            "JOB",
+        )
 
     job_svc = ScheduledJobService(default_job_store, poll_interval=5.0, on_due=_on_job_due)
     job_svc.start()
@@ -587,7 +612,7 @@ async def run_voice_bot(args):
     print(f"  Voice  : {args.voice}")
     print(f"  Mic    : [{in_idx}] {in_name}")
     print(f"  Output : [{out_idx}] {out_name}")
-    print(f"  Tools  : {len(ALL_TOOL_DECLARATIONS)} laptop + memory + research + vision actions enabled")
+    print(f"  Tools  : {len(ALL_TOOL_DECLARATIONS)} laptop + memory + research + vision + second brain + scheduler actions")
     print(f"  Wake   : {'Enabled (\"Hey Jarvis\")' if args.wake_word else 'Always listening'}")
     print("  Sleep  : Say 'Sleep Jarvis' / 'So ja Jarvis' / 'Go to standby'")
     print("  Tip    : Headphones use kar taaki echo na ho.")
@@ -775,11 +800,15 @@ async def run_voice_bot(args):
                             turn_user_text = ""
 
                             def _check_finalized_user_sleep():
-                                nonlocal user_line, turn_user_text
+                                nonlocal user_line, turn_user_text, bot_line
                                 if user_line:
                                     turn_user_text = user_line
                                 if user_line and matches_sleep_phrase(user_line):
                                     print(f"\n[Sleep] Phrase detected: '{user_line.strip()}' -> returning to STANDBY", flush=True)
+                                    default_episodic_buffer.record_turn(turn_user_text, bot_line, turn_tools)
+                                    turn_user_text = ""
+                                    bot_line = ""
+                                    turn_tools.clear()
                                     play_chime(620, 120)
                                     sleep_event.set()
                                 user_line = ""

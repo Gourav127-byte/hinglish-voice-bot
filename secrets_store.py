@@ -160,9 +160,14 @@ class DPAPISecretStore:
 default_secret_store = DPAPISecretStore()
 
 
-def get_gemini_api_key(env_var: str = "GEMINI_API_KEY") -> Optional[str]:
-    """Read API key from environment first, then optional encrypted DPAPI store."""
+def get_secret_or_env(secret_name: str, env_var: str) -> Optional[str]:
+    """Read secret from environment variable first, then optional encrypted DPAPI store."""
     env_val = os.environ.get(env_var)
     if env_val:
         return env_val
-    return default_secret_store.get_secret("gemini_api_key")
+    return default_secret_store.get_secret(secret_name)
+
+
+def get_gemini_api_key(env_var: str = "GEMINI_API_KEY") -> Optional[str]:
+    """Read API key from environment first, then optional encrypted DPAPI store."""
+    return get_secret_or_env("gemini_api_key", env_var)

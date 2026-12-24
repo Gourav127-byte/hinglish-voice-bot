@@ -362,7 +362,11 @@ class ReminderService:
 
     async def _loop(self):
         while not self._stop.is_set():
-            self.check_once()
+            try:
+                # Run SQLite pop and synchronous notifications (e.g. winsound.Beep) off the event loop
+                await asyncio.to_thread(self.check_once)
+            except Exception:
+                pass
             try:
                 await asyncio.wait_for(self._stop.wait(), timeout=self.poll_interval)
             except asyncio.TimeoutError:
