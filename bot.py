@@ -498,10 +498,11 @@ async def run_voice_bot(args):
             hud.set_transcript(f"Job: {job.title}")
         sess = active_session_ref.get("session")
         if sess is not None and not stop_event.is_set():
-            asyncio.create_task(
+            loop.call_soon_threadsafe(
+                asyncio.create_task,
                 sess.send_realtime_input(
                     text=f"System scheduled job '{job.title}' is due right now. Tell the user briefly in Hinglish: {job.brief}"
-                )
+                ),
             )
 
     job_svc = ScheduledJobService(default_job_store, poll_interval=5.0, on_due=_on_job_due)

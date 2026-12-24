@@ -14,6 +14,8 @@ from __future__ import annotations
 
 import os
 import threading
+import time
+from dataclasses import dataclass
 from typing import Callable, Optional
 
 from google import genai
@@ -38,6 +40,17 @@ VISION_SYSTEM_PROMPT = (
 )
 
 
+@dataclass
+class VisionMetrics:
+    model_used: str = ""
+    fallback_attempted: bool = False
+    capture_ms: int = 0
+    api_ms: int = 0
+    total_ms: int = 0
+    status: str = ""
+    http_status: Optional[int] = None
+
+
 class VisionEngine:
     def __init__(
         self,
@@ -51,6 +64,7 @@ class VisionEngine:
             lambda key: genai.Client(api_key=key, http_options=types.HttpOptions(timeout=12000))
         )
         self._in_flight_lock = threading.Lock()
+        self.last_metrics: Optional[VisionMetrics] = None
 
     def analyze_screen(
         self,
@@ -59,6 +73,7 @@ class VisionEngine:
         cancel_event: Optional[threading.Event] = None,
     ) -> str:
         """Captures and analyzes the active screen once if explicitly authorized."""
+        t_start = time.monotonic()
         if not authorized:
             return (
                 "Screen capture cancelled: explicit user authorization is required "
@@ -73,22 +88,35 @@ class VisionEngine:
         if not self._in_flight_lock.acquire(blocking=False):
             return "A screen analysis is already running. Please wait for it to finish."
 
+        capture_ms = 0
+        api_ms = 0
+        used_model = self.model
+        fallback_used = False
+        http_code: Optional[int] = None
+        status_lbl = "ok"
         try:
             api_key = os.environ.get("GEMINI_API_KEY")
             if not api_key:
+                status_lbl = "no_key"
                 return "Vision unavailable: GEMINI_API_KEY is not configured."
 
             if cancel_event is not None and cancel_event.is_set():
+                status_lbl = "cancelled"
                 return "Screen analysis cancelled before capture."
 
+            t_cap = time.monotonic()
             try:
                 capture = self._capture_fn()
             except Exception as exc:
+                status_lbl = "capture_error"
                 return f"Could not capture screen: {exc}"
+            capture_ms = int((time.monotonic() - t_cap) * 1000)
 
             if cancel_event is not None and cancel_event.is_set():
+                status_lbl = "cancelled"
                 return "Screen analysis cancelled before API upload."
 
+            t_api = time.monotonic()
             try:
                 client = self._client_factory(api_key)
                 image_part = types.Part.from_bytes(
@@ -104,34 +132,61 @@ class VisionEngine:
                     models_to_try.append(FALLBACK_VISION_MODEL)
 
                 response = None
-                last_exc: Optional[Exception] = None
                 for idx, mdl in enumerate(models_to_try):
                     if cancel_event is not None and cancel_event.is_set():
+                        status_lbl = "cancelled"
                         return "Screen analysis cancelled; stale result discarded."
+                    used_model = mdl
+                    fallback_used = idx > 0
                     try:
                         response = client.models.generate_content(
                             model=mdl,
                             contents=[image_part, prompt_text],
                         )
+                        http_code = 200
                         break
                     except Exception as exc:
-                        last_exc = exc
+                        for code in (404, 429, 503, 504):
+                            if str(code) in str(exc):
+                                http_code = code
+                                break
                         if idx + 1 < len(models_to_try) and _is_transient_unavailable(exc):
                             continue
                         raise
 
+                api_ms = int((time.monotonic() - t_api) * 1000)
                 if cancel_event is not None and cancel_event.is_set():
+                    status_lbl = "cancelled"
                     return "Screen analysis cancelled; stale result discarded."
                 answer = (getattr(response, "text", None) or "").strip()
                 if not answer:
+                    status_lbl = "empty"
                     return "Screen captured, but Gemini returned an empty visual explanation."
                 return (
                     f"[Screen {capture.width}x{capture.height}, {capture.byte_size // 1024} KB] "
                     f"{answer}"
                 )
             except Exception as exc:
+                api_ms = int((time.monotonic() - t_api) * 1000)
+                status_lbl = "timeout" if "timeout" in str(exc).lower() or http_code == 504 else "api_error"
                 return f"Vision API error (Live session unaffected): {exc}"
         finally:
+            total_ms = int((time.monotonic() - t_start) * 1000)
+            self.last_metrics = VisionMetrics(
+                model_used=used_model,
+                fallback_attempted=fallback_used,
+                capture_ms=capture_ms,
+                api_ms=api_ms,
+                total_ms=total_ms,
+                status=status_lbl,
+                http_status=http_code,
+            )
+            print(
+                f"[VISION TIMING] model={used_model} fallback={fallback_used} "
+                f"capture={capture_ms}ms api={api_ms}ms total={total_ms}ms "
+                f"http={http_code} status={status_lbl}",
+                flush=True,
+            )
             self._in_flight_lock.release()
 
 

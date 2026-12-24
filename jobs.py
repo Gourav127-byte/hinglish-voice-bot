@@ -280,9 +280,18 @@ class ScheduledJobService:
     async def _loop(self) -> None:
         while not self._stop.is_set():
             try:
-                for job in self.store.take_due_jobs():
-                    if self.on_due:
-                        self.on_due(job)
+                due_jobs = await asyncio.to_thread(self.store.take_due_jobs)
+                for job in due_jobs:
+                    if not self.on_due:
+                        continue
+                    try:
+                        if asyncio.iscoroutinefunction(self.on_due):
+                            await self.on_due(job)
+                        else:
+                            # Run synchronous notifications (e.g. winsound.Beep) off the event loop thread
+                            await asyncio.to_thread(self.on_due, job)
+                    except Exception as notify_exc:
+                        print(f"\n[JOB NOTIFY ERROR] {notify_exc}", flush=True)
             except Exception as exc:
                 print(f"\n[JOB WATCHER ERROR] {exc}", flush=True)
             try:

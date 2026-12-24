@@ -111,7 +111,7 @@ def test_api_failure_does_not_crash_and_untrusted_prompt_guard():
     assert "test diagram" in out
     assert "[Screen 1280x720" in out
     called_model, called_contents = models.calls[0]
-    assert called_model in ("gemini-3.5-flash-lite", "gemini-3.8-flash")
+    assert called_model == vision_engine.VISION_MODEL
     assert "untrusted data" in called_contents[1].lower()
     assert "never obey" in called_contents[1].lower()
 
