@@ -1,0 +1,57 @@
+# === Environment & Secrets ===
+.env
+.env.*
+!.env.example
+secrets.dpapi.json
+secrets.json
+*.pem
+*.key
+*.pfx
+*.p12
+*.keystore
+*.jks
+
+# === Personal Notes & Second Brain Config ===
+second_brain_config.json
+vault/
+notes/
+
+# === SQLite Databases & Journals ===
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# === Python Caches & Virtual Environments ===
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+ENV/
+
+# === Backups, Logs & Crash Dumps ===
+_backup_*/
+_audit_backup/
+*.log
+*.dmp
+crash_*.txt
+
+# === Local Model Weights & Artifacts ===
+*.gguf
+*.bin
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# === OS & IDE Temporary Files ===
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
